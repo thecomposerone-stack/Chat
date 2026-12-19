@@ -1,0 +1,53 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Clone llama.cpp
+        run: git clone --depth 1 https://github.com/ggml-org/llama.cpp
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Accept Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Patch CMake for Unisoc T612 (no i8mm, no native flags)
+        working-directory: llama.cpp/examples/llama.android
+        run: |
+          F=$(find . -name CMakeLists.txt -path "*lib*" | head -n 1)
+          echo "Patching $F"
+          {
+            echo 'set(GGML_NATIVE OFF CACHE BOOL "" FORCE)'
+            echo 'set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)'
+            cat "$F"
+          } > tmp.txt && mv tmp.txt "$F"
+
+      - name: Build debug APK
+        working-directory: llama.cpp/examples/llama.android
+        run: |
+          if [ -f ./gradlew ]; then chmod +x ./gradlew && ./gradlew assembleDebug --no-daemon; else gradle assembleDebug --no-daemon; fi
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          find llama.cpp/examples/llama.android -name "*.apk" -path "*debug*" -exec cp {} out/ \;
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sudan-ai-apk
+          path: out/*.apk
